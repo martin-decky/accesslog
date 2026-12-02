@@ -190,7 +190,7 @@ static datetime extract_datetime(const std::string &entry)
 	std::smatch match;
 	if (std::regex_search(entry, match, datetime_regex)) {
 		if (match.size() != 7) [[unlikely]]
-			throw std::invalid_argument("Invalid date & time format");
+			throw std::invalid_argument("Invalid date/time format");
 
 		res.day = dec_decode(match[0]);
 		res.month = month_decode(match[1]);
@@ -202,7 +202,7 @@ static datetime extract_datetime(const std::string &entry)
 
 		res.offset = dec_decode_signed(match[6]);
 	} else [[unlikely]]
-		std::invalid_argument("Date & time not found");
+		std::invalid_argument("Date/time not found");
 
 	return res;
 }
@@ -262,7 +262,7 @@ static void process_entry(const std::string &entry)
 		throw std::invalid_argument(std::format("'{}' is malformed domain",
 		    domain));
 
-	/* Extract date & time */
+	/* Extract date/time */
 	auto data = entry.substr(entry_start);
 	auto datetime = extract_datetime(data);
 
