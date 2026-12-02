@@ -217,14 +217,16 @@ static datetime extract_datetime(const std::string &entry)
 static void write_long(int fd, const char *buf, size_t size)
 {
 	size_t total = 0;
+	size_t remainder = size;
 
 	while (total < size) {
-		ssize_t written = write(fd, buf, total);
+		ssize_t written = write(fd, buf, remainder);
 		if (written < 0) [[unlikely]]
 			return;
 
-		total += written;
 		buf += written;
+		total += written;
+		remainder -= written;
 	}
 }
 
@@ -258,9 +260,9 @@ static void process_entry(const std::string &entry)
 	auto domain = entry.subview(domain_start, domain_end - domain_start);
 	auto domain_parts = string_split(domain, '.');
 
+	/* Ignore domains with a single component (typically an IPv6 address) */
 	if (domain_parts.size() < 2) [[unlikely]]
-		throw std::invalid_argument(std::format("'{}' is malformed domain",
-		    domain));
+		return;
 
 	/* Extract date/time */
 	auto data = entry.substr(entry_start);
