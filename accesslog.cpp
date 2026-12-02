@@ -189,18 +189,18 @@ static datetime extract_datetime(const std::string &entry)
 
 	std::smatch match;
 	if (std::regex_search(entry, match, datetime_regex)) {
-		if (match.size() != 7) [[unlikely]]
+		if (match.size() != 8) [[unlikely]]
 			throw std::invalid_argument("Invalid date/time format");
 
-		res.day = dec_decode(match[0]);
-		res.month = month_decode(match[1]);
-		res.year = dec_decode(match[2]);
+		res.day = dec_decode(match[1]);
+		res.month = month_decode(match[2]);
+		res.year = dec_decode(match[3]);
 
-		res.hour = dec_decode(match[3]);
-		res.minute = dec_decode(match[4]);
-		res.second = dec_decode(match[5]);
+		res.hour = dec_decode(match[4]);
+		res.minute = dec_decode(match[5]);
+		res.second = dec_decode(match[6]);
 
-		res.offset = dec_decode_signed(match[6]);
+		res.offset = dec_decode_signed(match[7]);
 	} else [[unlikely]]
 		std::invalid_argument("Date/time not found");
 
