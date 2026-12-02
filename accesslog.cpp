@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2017 Martin Decky
+ * Copyright (c) 2026 Martin Decky
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -31,311 +31,199 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <iostream>
-#include <sstream>
 #include <vector>
 #include <string>
-#include <boost/tokenizer.hpp>
-#include <boost/regex.hpp>
+#include <string_view>
+#include <ranges>
+#include <regex>
+#include <format>
 
-using namespace std;
-using namespace boost;
+/** Parts of a string */
+using string_parts = std::vector<std::string>;
 
-/** Parts of domain name */
-typedef vector< string> domain_vector;
-
-/** Character list separator */
-typedef char_separator< char> separator_type;
-
-/** Character list tokenizer */
-typedef tokenizer< separator_type> tokenizer_type;
-
+/** Date/time representation */
 typedef struct {
-	long int year;
-	long int month;
-	long int day;
-	
-	long int hour;
-	long int minute;
-	long int second;
-	
+	unsigned long int year;
+	unsigned long int month;
+	unsigned long int day;
+
+	unsigned long int hour;
+	unsigned long int minute;
+	unsigned long int second;
+
 	long int offset;
-} datetime; /**< Date & time entry */
+} datetime;
 
 /** Basic prefix of the domain directories */
-static const string prefix = "/home/httpd";
+static const std::string prefix = "/home/httpd";
+
+/** Date/time regular expression
+ *
+ * The format is [DD-Mon-YYYY:HH:MM:SS +off]
+ *
+ */
+static const std::regex datetime_regex("\\[(..)/(...)/(....):(..):(..):(..) (.....)\\]");
+
+/** Command-line argument filter */
+static const std::regex arg_filter("[a-z]*");
 
 /** Basic suffix for the domain directories */
-static string suffix = "";
+static std::string suffix = "";
 
-/** Decode integer from string (base 10)
- *
- * Throws invalid_argument on invalid
- * numerical string.
+/** Decode unsigned integer from string (base 10)
  *
  * @param decimal String to decode.
+ *
+ * @throw std::invalid_argument Invalid numerical string.
  *
  * @return Decoded integer.
  *
  */
-static long int decDecode(const string &decimal)
+static unsigned long int dec_decode(const std::string &decimal)
 {
 	char *err;
-	
-	long int val = strtol(decimal.c_str(), &err, 10);
-	if ((err == NULL) || (*err != (char) 0))
-		throw invalid_argument("Not an integer");
-	
+	auto val = strtoul(decimal.c_str(), &err, 10);
+	if ((err == nullptr) || (*err != '\0')) [[unlikely]]
+		throw std::invalid_argument(std::format("'{}' is not integer",
+		    decimal));
+
 	return val;
 }
 
-/** Encode integer to string (base 10)
+/** Decode signed integer from string (base 10)
  *
+ * @param decimal String to decode.
  *
- * @param value Integer to encode.
+ * @throw std::invalid_argument Invalid numerical string.
  *
- * @return Encoded string.
+ * @return Decoded integer.
  *
  */
-static string decEncode(const long int value)
+static long int dec_decode_signed(const std::string &decimal)
 {
-	ostringstream stream;
-	
-	stream << value;
-	return stream.str();
-}
+	char *err;
+	auto val = strtol(decimal.c_str(), &err, 10);
+	if ((err == nullptr) || (*err != '\0')) [[unlikely]]
+		throw std::invalid_argument(std::format("'{}' is not integer",
+		    decimal));
 
-/** Add leading zeroes to the string
- *
- * If the first character is not a digit then no leading zeroes
- * are added to the string.
- *
- * @param str String to add leading zeroes to.
- * @param num Number of leading zeroes (default: 2).
- *
- * @return String with leading zeroes.
- *
- */
-static string leadzero(const string &str, const unsigned int num = 2)
-{
-	/* First character is not a digit */
-	if ((str.length() > 0) && ((str[0] < '0') || (str[0] > '9')))
-		return str;
-	
-	string ret = str;
-	while (ret.length() < num)
-		ret = string("0") + ret;
-	
-	return ret;
+	return val;
 }
 
 /** Decode month number from abbreviation
  *
- * Throws invalid_argument on invalid
- * month abbreviation.
- *
  * @param month Month abbreviation.
+ *
+ * @throw std::invalid_argument Invalid month abbreviation.
  *
  * @return Month number (1-based).
  *
  */
-static long int monthDecode(const string &month)
+static unsigned long int month_decode(const std::string &month)
 {
 	if (month == "Jan")
 		return 1;
-	
+
 	if (month == "Feb")
 		return 2;
-	
+
 	if (month == "Mar")
 		return 3;
-	
+
 	if (month == "Apr")
 		return 4;
-	
+
 	if (month == "May")
 		return 5;
-		
+
 	if (month == "Jun")
 		return 6;
-	
+
 	if (month == "Jul")
 		return 7;
-		
+
 	if (month == "Aug")
 		return 8;
-	
+
 	if (month == "Sep")
 		return 9;
-	
+
 	if (month == "Oct")
 		return 10;
-	
+
 	if (month == "Nov")
 		return 11;
-	
+
 	if (month == "Dec")
 		return 12;
-	
-	throw invalid_argument("Invalid month '" + month + "'");
+
+	throw std::invalid_argument(std::format("'{}' is not a month", month));
 }
 
-/** Get first occurence of a character
+/** Split string into parts
  *
- * @param str   String to search in.
- * @param delim Character to search.
- * @param start Index to start searching from (default: 0).
+ * @param str   String to tokenize.
+ * @param delim Delimiter between tokens.
  *
- * @return Index of the first occurence of the delimiting
- *         character.
- * @return Length of the string if the delimiting character
- *         is not found.
+ * @return Tokenized string.
  *
  */
-static string::size_type find_first(const string &str, const char delim,
-    const string::size_type start = 0)
+static string_parts string_split(const std::string_view str, const char delim)
 {
-	for (string::size_type pos = start; pos < str.length(); pos++) {
-		/* Found 'delim' */
-		if (str[pos] == delim)
-			return pos;
-	}
-	
-	return str.length();
+	return str | std::views::split(delim) | std::ranges::to<string_parts>();
 }
 
-/** Find first non-occurence of a character
+/** Extract date/time from log entry
  *
- * @param str   String to search in.
- * @param until Character to avoid.
- * @param start Index to start searching from (default: 0).
+ * @param entry Log entry.
  *
- * @return Index of the first occurence of a character different
- *         from the character we want to avoid.
- * @return Length of the string if the entire string comprises
- *         of the character we want to avoid.
+ * @throw std::invalid_argument Invalid or no date/time signature.
+ *
+ * @return Decoded date/time.
  *
  */
-static string::size_type find_until(const string &str, const char until,
-    const string::size_type start = 0)
+static datetime extract_datetime(const std::string &entry)
 {
-	for (string::size_type pos = start; pos < str.length(); pos++) {
-		/* Found character which is not 'until' */
-		if (str[pos] != until)
-			return pos;
-	}
-	
-	return str.length();
-}
-
-/** Split domain name into parts
- *
- * @param domain Domain name to tokenize.
- *
- * @return Tokenized domain name.
- *
- */
-static domain_vector split_domain(const string &domain)
-{
-	domain_vector vector;
-	
-	/* Split string by '.' character */
-	separator_type separator(".", "", keep_empty_tokens);
-	tokenizer_type domain_tokens(domain, separator);
-	
-	for (tokenizer_type::iterator it = domain_tokens.begin();
-	    it != domain_tokens.end(); ++it)
-		vector.push_back(*it);
-	
-	return vector;
-}
-
-/** Extract date & time from log entry
- *
- * Throws invalid_argument on invalid
- * or no date & time signature.
- *
- * @param entry Date & time log entry.
- *
- * @return Decoded date & time.
- *
- */
-static datetime extract_datetime(const string &entry)
-{
-	/* Date & time signature: [DD-Mon-YYYY:HH:MM:SS +off] */
-	regex expression("\\[../.../....:..:..:.. .....\\]");
-	
-	string::const_iterator begin = entry.begin();
-	string::const_iterator end = entry.end();
-	match_results< string::const_iterator> match;
-	
 	datetime res;
-	bool valid = false;
-	
-	/* Regexp match */
-	if (regex_search(begin, end, match, expression, match_default)) {
-		string datetime = match[0];
-		
-		/* Split match by all separating characters */
-		separator_type separator("[/: ]", "", drop_empty_tokens);
-		tokenizer_type datetime_tokens(datetime, separator);
-		
-		unsigned int pos = 0;
-		for (tokenizer_type::iterator it = datetime_tokens.begin();
-		    it != datetime_tokens.end(); ++it, pos++) {
-			switch (pos) {
-			case 0:  /* Day */
-				res.day = decDecode(*it);
-				break;
-			case 1:  /* Month */
-				res.month = monthDecode(*it);
-				break;
-			case 2: /* Year */
-				res.year = decDecode(*it);
-				break;
-			case 3: /* Hour */
-				res.hour = decDecode(*it);
-				break;
-			case 4: /* Minute */
-				res.minute = decDecode(*it);
-				break;
-			case 5: /* Second */
-				res.second = decDecode(*it);
-				break;
-			case 6: /* Offset */
-				res.offset = decDecode(*it);
-				valid = true;
-				break;
-			default:
-				throw invalid_argument("Invalid date & time format");
-			}
-		}
-	}
-	
-	if (valid)
-		return res;
-	
-	throw invalid_argument("Date & time not found or not complete");
+
+	std::smatch match;
+	if (std::regex_search(entry, match, datetime_regex)) {
+		if (match.size() != 7) [[unlikely]]
+			throw std::invalid_argument("Invalid date & time format");
+
+		res.day = dec_decode(match[0]);
+		res.month = month_decode(match[1]);
+		res.year = dec_decode(match[2]);
+
+		res.hour = dec_decode(match[3]);
+		res.minute = dec_decode(match[4]);
+		res.second = dec_decode(match[5]);
+
+		res.offset = dec_decode_signed(match[6]);
+	} else [[unlikely]]
+		std::invalid_argument("Date & time not found");
+
+	return res;
 }
 
 /** Long write (wrapper for write(2))
  *
- * @param fd    File descriptor.
- * @param buf   Data to write.
- * @param count Number of bytes to write.
+ * @param fd   File descriptor.
+ * @param buf  Data to write.
+ * @param size Number of bytes to write.
  *
  */
-static void write_long(int fd, const void *buf, size_t count)
+static void write_long(int fd, const char *buf, size_t size)
 {
-	size_t total = count;
-	
-	while (total > 0) {
+	size_t total = 0;
+
+	while (total < size) {
 		ssize_t written = write(fd, buf, total);
-		
-		if (written < 0)
+		if (written < 0) [[unlikely]]
 			return;
-		
-		total -= written;
-		buf = (void *) (((char *) buf) + written);
+
+		total += written;
+		buf += written;
 	}
 }
 
@@ -344,86 +232,89 @@ static void write_long(int fd, const void *buf, size_t count)
  * @param entry Log entry to process.
  *
  */
-static void process_entry(const string &entry)
+static void process_entry(const std::string &entry)
 {
 	/* Ignore leading spaces */
-	string::size_type domain_start = find_until(entry, ' ');
-	
+	auto domain_start = entry.find_first_not_of(' ');
+	if (domain_start == std::string::npos) [[unlikely]]
+		throw std::invalid_argument("Empty entry");
+
 	/* Find domain name end */
-	string::size_type domain_end = find_first(entry, ' ', domain_start);
-	
+	auto domain_end = entry.find_first_of(' ', domain_start);
+
+	if (domain_end == std::string::npos) [[unlikely]]
+		throw std::invalid_argument("No data");
+
+	if (domain_start >= domain_end) [[unlikely]]
+		throw std::invalid_argument("Invalid domain");
+
 	/* Ignore leading spaces in log entry */
-	string::size_type log_start = find_until(entry, ' ', domain_end);
-	
-	/* Domain name is not empty */
-	if ((log_start < entry.length()) && (domain_start < domain_end)) {
-		string domain =
-		    entry.substr(domain_start, domain_end - domain_start);
-		domain_vector domain_parts = split_domain(domain);
-		
-		/* Domain name has two or more parts */
-		if (domain_parts.size() >= 2) {
-			string access = entry.substr(log_start);
-			datetime log_time = extract_datetime(access);
-			
-			/*
-			 * Domain log path is
-			 * ${PREFIX}/${2ND_LEVEL_DOMAIN}/logs/${YYYY}-${MM}/${DOMAIN}${SUFFIX}
-			 */
-			string log_dir = prefix +
-			    string("/") + domain_parts[domain_parts.size() - 2] +
-			    string(".") + domain_parts[domain_parts.size() - 1] +
-			    string("/logs/") + leadzero(decEncode(log_time.year), 4) +
-			    string("-") + leadzero(decEncode(log_time.month)) +
-			    suffix;
-			
-			/* Make sure the {YYYY}-{MM} directory exists */
-			mkdir(log_dir.c_str(), S_IRUSR | S_IWUSR | S_IXUSR |
-			    S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH);
-			
-			/* Open domain log for appending */
-			int fd = open((log_dir + string("/") + domain).c_str(),
-			    O_WRONLY | O_CREAT | O_APPEND | O_LARGEFILE,
-			    S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
-			if (fd >= 0) {
-				/* Store log entry */
-				write_long(fd, access.c_str(), access.length());
-				write_long(fd, "\n", 1);
-				close(fd);
-			}
-		}
-	}
+	auto entry_start = entry.find_first_not_of(' ', domain_end);
+	if (entry_start == std::string::npos) [[unlikely]]
+		throw std::invalid_argument("Invalid data");
+
+	/* Split domain into components */
+	auto domain = entry.subview(domain_start, domain_end - domain_start);
+	auto domain_parts = string_split(domain, '.');
+
+	if (domain_parts.size() < 2) [[unlikely]]
+		throw std::invalid_argument(std::format("'{}' is malformed domain",
+		    domain));
+
+	/* Extract date & time */
+	auto data = entry.substr(entry_start);
+	auto datetime = extract_datetime(data);
+
+	/*
+	 * Domain log path is
+	 * ${PREFIX}/${2ND_LEVEL_DOMAIN}/logs/${YYYY}-${MM}${SUFFIX}
+	 */
+	auto log_path = std::format("{}/{}.{}/logs/{:04}-{:02}{}", prefix,
+	    domain_parts[domain_parts.size() - 2],
+	    domain_parts[domain_parts.size() - 1],
+	    datetime.year, datetime.month, suffix);
+	auto log_file = std::format("{}/{}", log_path, domain);
+
+	/* Make sure the paths exists, ignore errors */
+	mkdir(log_path.c_str(), S_IRUSR | S_IWUSR | S_IXUSR | S_IRGRP | S_IXGRP |
+	    S_IROTH | S_IXOTH);
+
+	/* Open domain log for appending, ignore errors */
+	auto fd = open(log_file.c_str(), O_WRONLY | O_CREAT | O_APPEND |
+	    O_LARGEFILE, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+	if (fd < 0) [[unlikely]]
+		return;
+
+	/* Store log entry, ignore errors */
+	write_long(fd, data.data(), data.length());
+	write_long(fd, "\n", 1);
+	close(fd);
 }
 
 int main(int argc, char *argv[])
 {
 	/* Get optional suffix */
 	if (argc > 1) {
-		string arg = argv[1];
-		regex filter("[a-z]*");
-		string::const_iterator begin = arg.begin();
-		string::const_iterator end = arg.end();
-		match_results< string::const_iterator> match;
-		
-		if (regex_search(begin, end, match, filter, match_default))
-			suffix = string(".") + match[0];
+		std::string arg = argv[1];
+		std::smatch match;
+		if (std::regex_search(arg, match, arg_filter))
+			suffix = std::format(".{}", match[0].str());
 	}
-	
-	string entry;
-	
+
 	/* Process each line of input */
-	while (getline(cin, entry, '\n')) {
+	std::string entry;
+	while (std::getline(std::cin, entry, '\n')) {
+		/* All exceptions are treated non-fatal */
 		try {
 			process_entry(entry);
-		} catch (std::exception & e) {
-			cerr << "Exception while processing access log entry: " <<
-			    e.what() << endl;
+		} catch (std::exception &e) {
+			std::cerr << "Exception processing access log entry: " <<
+			    e.what() << std::endl;
 		} catch (...) {
-			/* All exceptions are treated non-fatal */
-			cerr << "Unexpected exception while processing "
-			    "access log entry" << endl;
+			std::cerr << "Unexpected exception while processing access log "
+			    "entry" << std::endl;
 		}
 	}
-	
+
 	return 0;
 }

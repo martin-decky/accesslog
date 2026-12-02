@@ -35,9 +35,8 @@ DESTINATION = /usr/local/sbin
 SOURCES = \
 	accesslog.cpp
 
-CXXFLAGS = -O$(OPTIMIZATION) -Wall -Wextra -Werror -Wno-unused-parameter \
-	-Werror-implicit-function-declaration -Wwrite-strings -pipe \
-	-D_FILE_OFFSET_BITS=64 -D_LARGE_FILES -lboost_regex
+CXXFLAGS = -O$(OPTIMIZATION) -std=c++26 -Wall -Wextra -Werror -Wwrite-strings \
+	-pipe -D_FILE_OFFSET_BITS=64 -D_LARGE_FILES
 
 OBJECTS := $(addsuffix .o,$(basename $(SOURCES)))
 DEPENDS := $(addsuffix .d,$(basename $(SOURCES)))
