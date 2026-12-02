@@ -62,7 +62,8 @@ static const std::string prefix = "/home/httpd";
  * The format is [DD-Mon-YYYY:HH:MM:SS +off]
  *
  */
-static const std::regex datetime_regex("\\[(..)/(...)/(....):(..):(..):(..) (.....)\\]");
+static const std::regex
+    datetime_regex("\\[(..)/(...)/(....):(..):(..):(..) (.....)\\]");
 
 /** Command-line argument filter */
 static const std::regex arg_filter("[a-z]*");
